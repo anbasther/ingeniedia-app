@@ -45,7 +45,7 @@ const hoyKey = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
 };
-const APP_VERSION = "0.7.1";
+const APP_VERSION = "0.7.2";
 const CORREO_CONTACTO = "anbasther@gmail.com";
 
 // Aviso que acompaña a cada artículo. El texto completo está en /terminos.
@@ -954,7 +954,7 @@ const TOUR = [
   { sel:"fecha", titulo:"Días anteriores",
     texto:"Toca la fecha para abrir el calendario e ir a cualquier día anterior." },
   { sel:"nav-archive", titulo:"Archivo y buscador",
-    texto:"Aquí quedan tus artículos guardados. El buscador encuentra cualquier artículo publicado, por tema o palabra, y puedes filtrar por área." },
+    texto:"Aquí están todos los artículos publicados, del más reciente al más antiguo, y en «Guardados» los que marcaste. El buscador encuentra cualquier artículo por tema o palabra, y puedes filtrar por área." },
   { sel:"botones", titulo:"Guarda lo que te sirve",
     texto:"Usa el marcador para guardar un artículo, y 👍 o 👎 para decirnos si te gustó." },
   { sel:"comentarios", titulo:"Tu opinión cuenta",
@@ -2006,20 +2006,6 @@ function TodayView({ state, setState, T, showToast, scrollRef, articulos, estado
 
         <div data-tour="comentarios"><Comentarios T={T} art={art} fecha={key} state={state} setState={setState}/></div>
 
-        {/* Acceso al Archivo */}
-        <PressBtn onClick={() => { setState(s => ({ ...s, tab:"archive", archivoTodos:true })); if (scrollRef?.current) scrollRef.current.scrollTop = 0; }}
-          style={{ width:"100%", borderRadius:18, border:`1px solid ${T.border}`, background:T.card,
-            padding:"13px 15px", cursor:"pointer", textAlign:"left", display:"flex", alignItems:"center", gap:12 }}>
-          <span style={{ width:36, height:36, borderRadius:10, flexShrink:0, background:T.accentBg,
-            border:`1px solid ${T.border}`, display:"flex", alignItems:"center", justifyContent:"center", color:T.accent }}>
-            <Ic.Search s={16}/>
-          </span>
-          <span style={{ flex:1, minWidth:0 }}>
-            <span style={{ display:"block", fontSize:13, fontWeight:700, color:T.text }}>Ver artículos anteriores</span>
-            <span style={{ display:"block", fontSize:11, color:T.muted, marginTop:2 }}>Busca entre todos los artículos publicados</span>
-          </span>
-          <span style={{ color:T.muted, display:"flex" }}><Ic.ChevR s={14}/></span>
-        </PressBtn>
       </div>
     </>
   );
@@ -2028,17 +2014,17 @@ function TodayView({ state, setState, T, showToast, scrollRef, articulos, estado
 // ═══════════════════════════════════════════════════
 // ARCHIVE VIEW
 // ═══════════════════════════════════════════════════
-// Archivo, opción A (aprobada 28 oct):
-// · Sin buscar, muestra solo los artículos guardados.
+// Archivo (v0.7.2, decidido 30 nov): Hoy muestra solo el artículo del día y todos
+// los artículos anteriores están aquí.
+// · Selector arriba: «Todos» (por defecto, del más reciente al más antiguo) o «Guardados».
 // · El buscador busca en todos los artículos publicados e indica cuántos hay.
-// · «Ver artículos anteriores» (en Hoy) abre la lista completa (state.archivoTodos);
-//   el chip «Todos los artículos ✕» vuelve a los guardados.
-// Se puede filtrar por área. Nunca muestra días futuros. Debajo, el mapa de lo guardado.
+// Se puede filtrar por área. Nunca muestra días futuros. En Guardados, el mapa de lo guardado.
 function ArchiveView({ state, setState, T, articulos }) {
   const [query,  setQuery]  = useState("");
   const [filtro, setFiltro] = useState("todas");   // "todas" | un área
+  const [vista,  setVista]  = useState("todos");   // "todos" | "guardados"
   const hoy = hoyKey();
-  const verTodos = !!state.archivoTodos;
+  const verTodos = vista === "todos";
 
   const todos = useMemo(() => Object.keys(articulos)
     .filter(k => k <= hoy && (k >= PRIMER_MES || state.saved.includes(k)))
@@ -2065,7 +2051,6 @@ function ArchiveView({ state, setState, T, articulos }) {
     .filter(x => palabras.every(p => x.texto.includes(p)));
 
   const abrir = k => setState(s => ({ ...s, selectedKey:k, tab:"today" }));
-  const quitarTodos = () => setState(s => ({ ...s, archivoTodos:false }));
 
   const chip = (id, texto) => {
     const on = filtro === id;
@@ -2107,15 +2092,26 @@ function ArchiveView({ state, setState, T, articulos }) {
             padding:"10px 12px 10px 34px", color:T.text, fontSize:13, outline:"none", boxSizing:"border-box", fontFamily:FONT }}/>
       </div>
 
-      {/* Filtros: lista completa (si se abrió desde Hoy) y áreas */}
+      {/* Todos | Guardados */}
+      {!buscando && (
+        <div role="tablist" aria-label="Qué artículos mostrar"
+          style={{ display:"flex", gap:4, padding:4, borderRadius:14, background:T.pill, border:`1px solid ${T.border}` }}>
+          {[["todos", `Todos (${todos.length})`], ["guardados", `Guardados (${guardados.length})`]].map(([id, texto]) => {
+            const on = vista === id;
+            return (
+              <button key={id} role="tab" aria-selected={on} onClick={() => setVista(id)}
+                style={{ flex:1, borderRadius:10, padding:"8px 10px", fontSize:12.5, fontWeight:700, cursor:"pointer",
+                  fontFamily:FONT, border:`1px solid ${on ? T.accent : "transparent"}`,
+                  background: on ? T.card : "transparent", color: on ? T.accent : T.muted }}>
+                {texto}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Filtros por área */}
       <div style={{ display:"flex", gap:6, overflowX:"auto", paddingBottom:2, scrollbarWidth:"none" }}>
-        {verTodos && !buscando && (
-          <button onClick={quitarTodos}
-            style={{ flexShrink:0, borderRadius:20, padding:"6px 12px", fontSize:11.5, fontWeight:600, cursor:"pointer",
-              fontFamily:FONT, border:`1px solid ${T.accent}`, background:T.accentBg, color:T.accent }}>
-            Todos los artículos ✕
-          </button>
-        )}
         {CATEGORIES.map(c => chip(c.key, c.key))}
       </div>
 
@@ -2133,7 +2129,7 @@ function ArchiveView({ state, setState, T, articulos }) {
           <p style={{ fontSize:12, color:T.muted, textAlign:"center", padding:"14px 8px", margin:0, lineHeight:1.6 }}>
             {buscando ? `Sin resultados para «${query.trim()}».`
               : !verTodos && filtro === "todas"
-                ? "Aún no has guardado artículos. Toca el marcador de un artículo para guardarlo aquí. Para ver todos los publicados, usa el buscador o toca «Ver artículos anteriores» en Hoy."
+                ? "Aún no has guardado artículos. Toca el marcador de un artículo para guardarlo aquí. Para ver todos los publicados, toca «Todos»."
               : verTodos ? "Todavía no hay artículos de esta área."
               : "No tienes artículos guardados de esta área."}
           </p>
@@ -3303,9 +3299,12 @@ export default function App() {
           <div style={{ display:"flex", alignItems:"center", gap:7 }}>
             {!esMovil && <span style={{ fontSize:11, fontWeight:700, color:T.text }}>9:41</span>}
             {(state.streakCount||0) > 0 && (
-              <span data-tour="racha" style={{ fontSize:10, color:"#f97316", display:"flex", alignItems:"center", gap:2,
-                background:"rgba(249,115,22,0.1)", borderRadius:10, padding:"1px 6px" }}>
-                🔥 {state.streakCount}
+              // Racha más visible (v0.7.2, comentario del 29 nov: «Agrande el ícono de días de racha»).
+              <span data-tour="racha" aria-label={`Racha de ${state.streakCount} ${state.streakCount === 1 ? "día" : "días"}`}
+                style={{ fontSize:14, fontWeight:700, color:"#f97316", display:"flex", alignItems:"center", gap:4,
+                background:"rgba(249,115,22,0.12)", border:"1px solid rgba(249,115,22,0.35)", borderRadius:14, padding:"3px 11px" }}>
+                <span style={{ fontSize:17, lineHeight:1 }}>🔥</span>
+                {state.streakCount} {state.streakCount === 1 ? "día" : "días"}
               </span>
             )}
           </div>
