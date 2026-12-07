@@ -45,7 +45,7 @@ const hoyKey = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
 };
-const APP_VERSION = "0.7.2";
+const APP_VERSION = "0.7.3";
 const CORREO_CONTACTO = "anbasther@gmail.com";
 
 // Aviso que acompaña a cada artículo. El texto completo está en /terminos.
@@ -249,6 +249,7 @@ const DEFAULT_STATE = {
   notificationsOn:true, notifTime:"08:00",
   userName:"", userEmail:"",
   onboardingDone:false, tourVisto:false, archivoTodos:false, streakCount:0, lastReadDate:"",
+  protectorUsado:"",   // v0.7.3: último día en que el protector de racha salvó la racha
 };
 
 const toggleArr = (arr,val) => arr.includes(val) ? arr.filter(x=>x!==val) : [...arr,val];
@@ -285,19 +286,47 @@ function ayerDe(fechaKey) {
   return toKey(dt.getFullYear(), dt.getMonth(), dt.getDate());
 }
 
-// Suma el día de hoy a la racha (si ayer también se contó) o la reinicia en 1.
+// Protector de racha (v0.7.3, pedido en comentarios del 24 oct y 6 dic, y por el
+// 80 % de la encuesta del piloto): si falta UN solo día, la racha no se corta.
+// Hay un protector cada 7 días y se usa solo, al leer el artículo del día siguiente.
+const DIAS_PROTECTOR = 7;
+function diasEntre(desde, hasta) {
+  const f = k => { const [y,m,d] = k.split("-").map(Number); return Date.UTC(y,m-1,d); };
+  return Math.round((f(hasta) - f(desde)) / 86400000);
+}
+function protectorDisponible(state, hoy = hoyKey()) {
+  return !state.protectorUsado || diasEntre(state.protectorUsado, hoy) >= DIAS_PROTECTOR;
+}
+// Día desde el que el protector vuelve a estar disponible (o "" si ya lo está).
+function protectorVuelve(state, hoy = hoyKey()) {
+  if (protectorDisponible(state, hoy)) return "";
+  const [y,m,d] = state.protectorUsado.split("-").map(Number);
+  const dt = new Date(y,m-1,d); dt.setDate(dt.getDate() + DIAS_PROTECTOR);
+  return toKey(dt.getFullYear(), dt.getMonth(), dt.getDate());
+}
+// La racha faltó solo ayer y el protector puede salvarla.
+function puedeProteger(state, hoy = hoyKey()) {
+  return (state.streakCount || 0) >= 1 && state.lastReadDate === ayerDe(ayerDe(hoy)) && protectorDisponible(state, hoy);
+}
+
+// Suma el día de hoy a la racha (si ayer también se contó, o si faltó solo ayer
+// y hay protector) o la reinicia en 1.
 function computeStreak(state) {
   const hoy = hoyKey();
   if (state.lastReadDate === hoy) return state;
-  const streak = state.lastReadDate === ayerDe(hoy) ? (state.streakCount || 0) + 1 : 1;
-  return { ...state, streakCount:streak, lastReadDate:hoy };
+  if (state.lastReadDate === ayerDe(hoy))
+    return { ...state, streakCount:(state.streakCount || 0) + 1, lastReadDate:hoy };
+  if (puedeProteger(state, hoy))
+    return { ...state, streakCount:(state.streakCount || 0) + 1, lastReadDate:hoy, protectorUsado:hoy };
+  return { ...state, streakCount:1, lastReadDate:hoy };
 }
 
-// Al abrir o volver a la app: si el último día contado no es hoy ni ayer,
-// la racha ya se cortó y se muestra en 0 (antes seguía mostrando el número viejo).
+// Al abrir o volver a la app: si el último día contado no es hoy ni ayer (ni
+// anteayer con protector disponible), la racha ya se cortó y se muestra en 0.
 function rachaVigente(state) {
   const hoy = hoyKey();
   if (!state.lastReadDate || state.lastReadDate === hoy || state.lastReadDate === ayerDe(hoy)) return state;
+  if (puedeProteger(state, hoy)) return state;
   return state.streakCount ? { ...state, streakCount:0 } : state;
 }
 
@@ -950,7 +979,7 @@ const TOUR = [
   { sel:"articulo", titulo:"Un artículo nuevo cada día",
     texto:"Cada día de la semana es un área: lunes Electricidad, martes Mecánica, miércoles Automatización, jueves Electrónica, viernes Informática, sábado Energía y domingo IA." },
   { sel:"racha", titulo:"Tu racha 🔥",
-    texto:"Suma un día cuando lees el artículo de hoy cumpliendo dos condiciones: 1) llegas hasta el final del artículo y 2) te quedas al menos la mitad de su tiempo de lectura, sin salir (por ejemplo, 1 minuto seguido en un artículo de 2). Leer artículos de días anteriores no suma a la racha." },
+    texto:"Suma un día cuando lees el artículo de hoy cumpliendo dos condiciones: 1) llegas hasta el final del artículo y 2) te quedas al menos la mitad de su tiempo de lectura, sin salir (por ejemplo, 1 minuto seguido en un artículo de 2). Leer artículos de días anteriores no suma a la racha. Si un día no alcanzas, tu protector 🛡️ la salva: hay uno por semana y se usa solo al leer al día siguiente." },
   { sel:"fecha", titulo:"Días anteriores",
     texto:"Toca la fecha para abrir el calendario e ir a cualquier día anterior." },
   { sel:"nav-archive", titulo:"Archivo y buscador",
@@ -1235,7 +1264,7 @@ const PRUEBA = {
   fin:          "2026-10-18",  // último día del aviso
   encuesta:     "2026-10-19",  // encuesta de cierre desde este día
   encuestaHasta:"2026-10-31",  // último día de la encuesta
-  cierreHasta:  "2026-12-20",  // último día de la tarjeta de la prueba extendida (seguir inscrito, invitar)
+  cierreHasta:  "2027-01-10",  // último día de la tarjeta de la prueba extendida (seguir inscrito, invitar); extendida el 5 dic
   piloto:       "2026-11-23",  // encuesta del piloto desde este día (v0.7.1)
   pilotoHasta:  "2026-11-29",  // último día de la encuesta del piloto
 };
@@ -1857,9 +1886,16 @@ function TodayView({ state, setState, T, showToast, scrollRef, articulos, estado
       const seguido = desdeRef.current ? Date.now() - desdeRef.current : 0;
       if (seguido < umbral) return;
       contadoRef.current = true;
-      setState(s => computeStreak({ ...s, read: [...new Set([...(s.read||[]), key])] }));
+      let protegido = false;
+      setState(s => {
+        const n = computeStreak({ ...s, read: [...new Set([...(s.read||[]), key])] });
+        protegido = n.protectorUsado === key && s.protectorUsado !== key;
+        return n;
+      });
       if (!isRead) enviarInteraccion(key, "lectura");
-      showToast("¡Día sumado a tu racha! 🔥", 3000);
+      setTimeout(() => showToast(protegido
+        ? "🛡️ Usaste tu protector: ¡tu racha sigue! 🔥"
+        : "¡Día sumado a tu racha! 🔥", protegido ? 4000 : 3000), 0);
     };
     const alCambiarVisibilidad = () => {
       desdeRef.current = document.visibilityState === "visible" ? Date.now() : null;
@@ -2400,7 +2436,7 @@ function ProfileView({ state, setState, T, showToast, articulos }) {
   ];
 
   function handleReset() {
-    setState(s => ({ ...s, liked:[], disliked:[], saved:[], read:[], streakCount:0, lastReadDate:"" }));
+    setState(s => ({ ...s, liked:[], disliked:[], saved:[], read:[], streakCount:0, lastReadDate:"", protectorUsado:"" }));
     showToast("Progreso restablecido");
   }
 
@@ -2423,6 +2459,29 @@ function ProfileView({ state, setState, T, showToast, articulos }) {
           </div>
         ))}
       </div>
+
+      {/* Protector de racha (v0.7.3) */}
+      {(() => {
+        const vuelve = protectorVuelve(state);
+        const [, m, d] = (vuelve || "0-1-1").split("-").map(Number);
+        const MESES = ["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"];
+        return (
+          <div style={{ borderRadius:14, border:`1px solid ${T.border}`, background:T.card,
+            padding:"10px 14px", display:"flex", alignItems:"center", gap:10 }}>
+            <span style={{ fontSize:18, lineHeight:1 }}>🛡️</span>
+            <div style={{ display:"flex", flexDirection:"column", gap:2 }}>
+              <span style={{ fontSize:12, fontWeight:700, color:T.text }}>
+                Protector de racha: {vuelve ? "usado" : "disponible"}
+              </span>
+              <span style={{ fontSize:11, color:T.muted, lineHeight:1.45 }}>
+                {vuelve
+                  ? `Vuelve a estar disponible el ${d} de ${MESES[m-1]}.`
+                  : "Si un día no alcanzas a leer, tu racha sigue al leer al día siguiente. Uno por semana, se usa solo."}
+              </span>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Favourite category */}
       {favCat && (() => {
