@@ -12,10 +12,12 @@
   ],
   "functions": {
     "api/aviso-diario.js": {
-      "includeFiles": "public/contenido/**"
+      "includeFiles": "public/contenido/**",
+      "maxDuration": 60
     },
     "api/aviso-racha.js": {
-      "includeFiles": "public/contenido/**"
+      "includeFiles": "public/contenido/**",
+      "maxDuration": 60
     }
   }
 }
