@@ -7,7 +7,7 @@
 // Prueba manual: /api/aviso-racha?prueba=1&clave=<CRON_SECRET>
 // envía el recordatorio de ejemplo a todos los suscritos.
 const webpush = require("web-push");
-const { baseDeDatos, hoyEnChile, CLAVE_SUSCRIPCIONES } = require("./_comun");
+const { baseDeDatos, hoyEnChile, CLAVE_SUSCRIPCIONES, CLAVE_ULTIMO_AVISO } = require("./_comun");
 const { articulosDelMes } = require("./_contenido");
 
 function autorizado(req) {
@@ -62,6 +62,7 @@ module.exports = async (req, res) => {
         } else fallidos++;
       }
     }));
+    if (!prueba) await db.hset(CLAVE_ULTIMO_AVISO, { racha: JSON.stringify({ ...{ hoy, enviados, omitidos, eliminados, fallidos }, hora: new Date().toISOString() }) }).catch(() => {});
     console.log("aviso-racha:", JSON.stringify({ hoy, ayer, prueba, enviados, omitidos, eliminados, fallidos }));
     return res.status(200).json({ hoy, ayer, prueba, enviados, omitidos, eliminados, fallidos });
   } catch (e) {

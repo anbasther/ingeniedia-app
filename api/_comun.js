@@ -4,7 +4,9 @@ const { Redis } = require("@upstash/redis");
 
 // Todas las suscripciones viven en un solo hash: endpoint → suscripción (JSON).
 const CLAVE_SUSCRIPCIONES = "ingeniedia:suscripciones";
-const MAX_SUSCRIPCIONES = 500; // tope de seguridad; el piloto usa menos de 100
+const MAX_SUSCRIPCIONES = 20000; // tope de seguridad (v1.0.1: subido desde 500 para el lanzamiento público)
+// Último resultado de cada aviso programado, para revisarlo en /resultados.
+const CLAVE_ULTIMO_AVISO = "ingeniedia:ultimo-aviso";
 
 function baseDeDatos() {
   // Acepta los nombres de variables que crea la integración de Upstash en Vercel.
@@ -50,5 +52,5 @@ async function agregar(db, clave, registro) {
   return true;
 }
 
-module.exports = { baseDeDatos, hoyEnChile, CLAVE_SUSCRIPCIONES, MAX_SUSCRIPCIONES,
+module.exports = { baseDeDatos, hoyEnChile, CLAVE_SUSCRIPCIONES, MAX_SUSCRIPCIONES, CLAVE_ULTIMO_AVISO,
                    CLAVES_OPINION, CLAVES_INTERACCIONES, TIPOS_INTERACCION, FECHA_VALIDA, cuerpo, agregar };

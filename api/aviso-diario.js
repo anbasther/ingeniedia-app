@@ -6,7 +6,7 @@
 // Prueba manual: /api/aviso-diario?prueba=1&clave=<CRON_SECRET>
 // envía un aviso de prueba aunque hoy no haya artículo.
 const webpush = require("web-push");
-const { baseDeDatos, hoyEnChile, CLAVE_SUSCRIPCIONES } = require("./_comun");
+const { baseDeDatos, hoyEnChile, CLAVE_SUSCRIPCIONES, CLAVE_ULTIMO_AVISO } = require("./_comun");
 const { articulosDelMes } = require("./_contenido");
 
 // Igual que CATEGORIAS en App.jsx: índice 0 = domingo.
@@ -62,6 +62,7 @@ module.exports = async (req, res) => {
         } else fallidos++;
       }
     }));
+    if (!prueba) await db.hset(CLAVE_ULTIMO_AVISO, { diario: JSON.stringify({ ...{ hoy, enviados, eliminados, fallidos }, hora: new Date().toISOString() }) }).catch(() => {});
     console.log("aviso-diario:", JSON.stringify({ hoy, prueba, enviados, eliminados, fallidos }));
     return res.status(200).json({ hoy, prueba, enviados, eliminados, fallidos });
   } catch (e) {

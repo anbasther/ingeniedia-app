@@ -1,9 +1,9 @@
-// GET    /api/resultados[?simulada=1]  → encuesta de cierre y del piloto (conteos y comentarios), comentarios diarios, preguntas rápidas
+// GET    /api/resultados[?simulada=1]  → avisos activos (v1.0.1), encuesta de cierre y del piloto (conteos y comentarios), comentarios diarios, preguntas rápidas
 //                                         y lecturas y reacciones por artículo
 // DELETE /api/resultados?simulada=1    → borra solo los datos simulados (pruebas del docente)
 // Solo para el docente: exige la cabecera "x-clave" igual a CLAVE_DOCENTE (variable de Vercel).
 const crypto = require("crypto");
-const { baseDeDatos, CLAVES_OPINION, CLAVES_INTERACCIONES } = require("./_comun");
+const { baseDeDatos, CLAVES_OPINION, CLAVES_INTERACCIONES, CLAVE_SUSCRIPCIONES, CLAVE_ULTIMO_AVISO } = require("./_comun");
 
 function claveCorrecta(dada) {
   const real = process.env.CLAVE_DOCENTE || "";
@@ -38,12 +38,14 @@ module.exports = async (req, res) => {
       return res.status(405).json({ error: "Método no permitido." });
     }
 
-    const [com, enc, son, inter, pil] = await Promise.all([
+    const [com, enc, son, inter, pil, nSus, ult] = await Promise.all([
       db.lrange(CLAVES_OPINION.comentarios[tipo], 0, -1),
       db.lrange(CLAVES_OPINION.encuesta[tipo], 0, -1),
       db.lrange(CLAVES_OPINION.sondeo[tipo], 0, -1),
       db.hgetall(CLAVES_INTERACCIONES[tipo]),
       db.lrange(CLAVES_OPINION.piloto[tipo], 0, -1),
+      db.hlen(CLAVE_SUSCRIPCIONES),
+      db.hgetall(CLAVE_ULTIMO_AVISO),
     ]);
     // Lecturas, reacciones y mini quiz: { "AAAA-MM-DD": { lectura, "me-gusta", "no-me-gusta", "quiz-correcta", "quiz-incorrecta" } }
     const interacciones = {};
@@ -90,6 +92,8 @@ module.exports = async (req, res) => {
       comentarios,
       sondeo,
       interacciones,
+      // v1.0.1: teléfonos con el aviso activo y resultado del último envío de cada aviso.
+      avisos: { activos: Number(nSus) || 0, diario: leer((ult || {}).diario), racha: leer((ult || {}).racha) },
     });
   } catch (e) {
     return res.status(500).json({ error: e.message });
