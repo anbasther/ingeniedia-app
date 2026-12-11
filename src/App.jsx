@@ -45,7 +45,7 @@ const hoyKey = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
 };
-const APP_VERSION = "0.7.3";
+const APP_VERSION = "1.0.0";
 const CORREO_CONTACTO = "anbasther@gmail.com";
 
 // Aviso que acompaña a cada artículo. El texto completo está en /terminos.
@@ -1269,6 +1269,11 @@ const PRUEBA = {
   pilotoHasta:  "2026-11-29",  // último día de la encuesta del piloto
 };
 const enPiloto = hoy => hoy >= PRUEBA.piloto && hoy <= PRUEBA.pilotoHasta;
+// v1.0.0 (lanzamiento en Google Play, dic 2026): la etapa de prueba terminó.
+// Se ocultan la tarjeta de la prueba («Invitar a probar», «Qué probar»), las
+// encuestas y el reporte del piloto. Los comentarios siguen abiertos.
+// Para una nueva etapa de prueba, volver a false.
+const PRUEBA_TERMINADA = true;
 // Los comentarios siguen abiertos después de la prueba (piloto de noviembre).
 const COMENTARIOS_DESDE = PRUEBA.inicio;
 const MAX_COMENTARIO = 500;
@@ -1478,6 +1483,7 @@ function TarjetaSondeo({ T, state, setState }) {
 
 function AvisoEtapa({ T, state, onAbrirEncuesta, onAbrirPiloto }) {
   const [guia, setGuia] = useState(false);
+  if (PRUEBA_TERMINADA) return null;
   const hoy  = hoyKey();
   const fase = faseDe(hoy);
   const p = { fontSize:12, color:T.sub, lineHeight:1.55, margin:"0 0 3px" };
@@ -2498,8 +2504,8 @@ function ProfileView({ state, setState, T, showToast, articulos }) {
         );
       })()}
 
-      {/* Reporte del piloto */}
-      <Card T={T} title="Reporte del piloto" icon={<Ic.Star/>}>
+      {/* Reporte del piloto (oculto desde v1.0.0) */}
+      {!PRUEBA_TERMINADA && <Card T={T} title="Reporte del piloto" icon={<Ic.Star/>}>
         <p style={{ ...JUSTIFICADO, fontSize:11, color:T.muted, lineHeight:1.6, marginBottom:10 }}>
           Copia este código y entrégalo al cierre de cada semana. Resume tu uso
           y no contiene datos personales.
@@ -2524,7 +2530,7 @@ function ProfileView({ state, setState, T, showToast, articulos }) {
             fontFamily:FONT, fontSize:12, fontWeight:600 }}>
           Copiar código
         </PressBtn>
-      </Card>
+      </Card>}
 
       {/* Notifications */}
       <AvisoDiario T={T} showToast={showToast}/>
@@ -3220,7 +3226,7 @@ export default function App() {
   // mientras no se haya respondido. Se puede cerrar con la X.
   useEffect(() => {
     if (!ready || !state.tourVisto || encuestaMostrada.current) return;
-    if (faseDe(hoyKey()) === "encuesta" && hoyKey() <= PRUEBA.encuestaHasta && !state.encuestaEnviada) {
+    if (!PRUEBA_TERMINADA && faseDe(hoyKey()) === "encuesta" && hoyKey() <= PRUEBA.encuestaHasta && !state.encuestaEnviada) {
       encuestaMostrada.current = true;
       setEncuestaAbierta(true);
     }
@@ -3231,7 +3237,7 @@ export default function App() {
   const pilotoMostrada = useRef(false);
   useEffect(() => {
     if (!ready || !state.tourVisto || pilotoMostrada.current) return;
-    if (enPiloto(hoyKey()) && !state.pilotoEnviada) {
+    if (!PRUEBA_TERMINADA && enPiloto(hoyKey()) && !state.pilotoEnviada) {
       pilotoMostrada.current = true;
       setPilotoAbierta(true);
     }
