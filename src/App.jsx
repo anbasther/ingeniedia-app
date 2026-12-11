@@ -45,7 +45,7 @@ const hoyKey = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
 };
-const APP_VERSION = "1.0.0";
+const APP_VERSION = "1.0.1";
 const CORREO_CONTACTO = "anbasther@gmail.com";
 
 // Aviso que acompaña a cada artículo. El texto completo está en /terminos.
@@ -250,6 +250,7 @@ const DEFAULT_STATE = {
   userName:"", userEmail:"",
   onboardingDone:false, tourVisto:false, archivoTodos:false, streakCount:0, lastReadDate:"",
   protectorUsado:"",   // v0.7.3: último día en que el protector de racha salvó la racha
+  avisoInvitado:[],    // v1.0.1: días en que se mostró la invitación a activar el aviso (máx. 2)
 };
 
 const toggleArr = (arr,val) => arr.includes(val) ? arr.filter(x=>x!==val) : [...arr,val];
@@ -978,8 +979,10 @@ const TOUR = [
     texto:"Cada día, un artículo breve de ingeniería que se lee en unos 2 minutos. Te mostramos cómo funciona en 30 segundos." },
   { sel:"articulo", titulo:"Un artículo nuevo cada día",
     texto:"Cada día de la semana es un área: lunes Electricidad, martes Mecánica, miércoles Automatización, jueves Electrónica, viernes Informática, sábado Energía y domingo IA." },
+  { sel:"quiz", titulo:"Mini quiz 🧠",
+    texto:"Al final del artículo de hoy hay una pregunta para poner a prueba lo que leíste. Tienes un intento y, al responder, ves la explicación." },
   { sel:"racha", titulo:"Tu racha 🔥",
-    texto:"Suma un día cuando lees el artículo de hoy cumpliendo dos condiciones: 1) llegas hasta el final del artículo y 2) te quedas al menos la mitad de su tiempo de lectura, sin salir (por ejemplo, 1 minuto seguido en un artículo de 2). Leer artículos de días anteriores no suma a la racha. Si un día no alcanzas, tu protector 🛡️ la salva: hay uno por semana y se usa solo al leer al día siguiente." },
+    texto:"Suma un día al leer el artículo de hoy hasta el final, quedándote al menos la mitad de su tiempo de lectura (1 minuto en uno de 2). Los días anteriores no suman. ¿Se te pasó un día? Tu protector 🛡️ salva la racha una vez por semana al leer al día siguiente." },
   { sel:"fecha", titulo:"Días anteriores",
     texto:"Toca la fecha para abrir el calendario e ir a cualquier día anterior." },
   { sel:"nav-archive", titulo:"Archivo y buscador",
@@ -1005,7 +1008,8 @@ function Tour({ T, contenedorRef, onFin, showToast }) {
     if (!p.sel) return;
     const cont = contenedorRef.current;
     const el = cont?.querySelector(`[data-tour="${p.sel}"]`);
-    if (!el) return;
+    // Si el elemento no está (p. ej., la racha en 0 no muestra su insignia), se vuelve al inicio del artículo.
+    if (!el) { cont?.querySelector('[data-tour="articulo"]')?.scrollIntoView({ block:"start", behavior:"auto" }); return; }
     el.scrollIntoView({ block:"center", behavior:"auto" });
     const medir = () => {
       const a = el.getBoundingClientRect(), b = cont.getBoundingClientRect();
@@ -1588,7 +1592,7 @@ function MiniQuiz({ T, fecha, state, setState }) {
     : i === q.correcta ? "✓" : i === elegida ? "✕" : String.fromCharCode(65 + i);
 
   return (
-    <div style={{ background:T.accentBg, border:`1px solid ${T.border}`, borderRadius:16, padding:"13px 13px 12px", marginBottom:14 }}>
+    <div data-tour="quiz" style={{ background:T.accentBg, border:`1px solid ${T.border}`, borderRadius:16, padding:"13px 13px 12px", marginBottom:14 }}>
       <div style={{ display:"flex", alignItems:"center", gap:7, marginBottom:8 }}>
         <span style={{ fontSize:16 }}>🧠</span>
         <span style={{ fontSize:13, fontWeight:700, color:T.text }}>Mini quiz</span>
@@ -2046,6 +2050,8 @@ function TodayView({ state, setState, T, showToast, scrollRef, articulos, estado
           <AvisoReferencial T={T}/>
         </div>
 
+        {key === hoyKey() && <InvitarAviso T={T} state={state} setState={setState} showToast={showToast}/>}
+
         <div data-tour="comentarios"><Comentarios T={T} art={art} fecha={key} state={state} setState={setState}/></div>
 
       </div>
@@ -2295,6 +2301,12 @@ async function registroSW() {
   if (!("serviceWorker" in navigator)) return null;
   return (await navigator.serviceWorker.getRegistration()) || null;
 }
+// Igual, pero si la app recién abre espera hasta 4 s a que el service worker quede registrado.
+async function registroSWListo() {
+  const reg = await registroSW();
+  if (reg || !("serviceWorker" in navigator)) return reg;
+  return Promise.race([navigator.serviceWorker.ready, new Promise(r => setTimeout(() => r(null), 4000))]).catch(() => null);
+}
 
 // Avisa al servidor que hoy se leyó el artículo (fecha y días de racha), para
 // que el recordatorio de las 20:00 no le llegue a quien ya leyó. Una vez por día.
@@ -2315,7 +2327,7 @@ async function informarLectura(fecha, racha) {
 
 // Pide el permiso y suscribe el teléfono al aviso diario. Devuelve "activo",
 // "bloqueado" o "inactivo"; lanza un error si falla un paso (avisado con alPaso).
-// La usan el Perfil y el paso 8 del tour.
+// La usan el Perfil y el paso del aviso en el tour.
 async function suscribirAviso(alPaso = () => {}) {
   alPaso("permiso");
   const permiso = await Notification.requestPermission();
@@ -2342,6 +2354,106 @@ async function suscribirAviso(alPaso = () => {}) {
   return "activo";
 }
 
+// v1.0.1 · Revisión silenciosa al abrir la app (una vez por día): si el teléfono
+// ya dio permiso, confirma que la suscripción exista, que use la clave vigente del
+// servidor y que esté guardada. Si se perdió (Chrome actualizado, datos borrados,
+// clave cambiada), la rehace sin preguntar nada. Nunca pide permiso.
+async function sincronizarAviso() {
+  try {
+    if (FECHA_SIMULADA) return;
+    if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) return;
+    if (Notification.permission !== "granted") return;
+    const hoy = hoyKey();
+    try { if (localStorage.getItem("ingeniedia-aviso-sincronizado") === hoy) return; } catch {}
+    const reg = await registroSWListo();
+    if (!reg) return;
+    const { clave } = await (await fetch("/api/clave")).json().catch(() => ({}));
+    if (!clave) return;
+    const bytes = claveABytes(clave);
+    let sub = await reg.pushManager.getSubscription();
+    const actual = sub && sub.options && sub.options.applicationServerKey;
+    if (sub && actual) {
+      const a = new Uint8Array(actual);
+      const igual = a.length === bytes.length && a.every((v, i) => v === bytes[i]);
+      if (!igual) { await sub.unsubscribe().catch(() => {}); sub = null; }
+    }
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly:true, applicationServerKey: bytes });
+    const r = await fetch("/api/suscripciones", { method:"POST",
+      headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ suscripcion: sub.toJSON() }) });
+    if (r.ok) { try { localStorage.setItem("ingeniedia-aviso-sincronizado", hoy); } catch {} }
+  } catch {}
+}
+
+// Estado del aviso en este teléfono, sin pedir nada:
+// "no-soporta" | "bloqueado" | "activo" | "inactivo".
+async function estadoAviso() {
+  const soporta = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  const reg = soporta ? await registroSWListo() : null;
+  if (!reg) return "no-soporta";
+  if (Notification.permission === "denied") return "bloqueado";
+  const sub = await reg.pushManager.getSubscription();
+  return sub ? "activo" : "inactivo";
+}
+
+// v1.0.1 · Invitación a activar el aviso, en Hoy, después de leer un artículo completo.
+// Explica antes de pedir el permiso de Android: si la persona dice «Ahora no», el
+// permiso del sistema no se pide (así no queda bloqueado). Se muestra como máximo
+// 2 veces, con al menos 7 días entre una y otra. No aparece si el aviso ya está activo.
+const INVITACION_AVISO_MAX = 2;
+const INVITACION_AVISO_ESPERA = 7;
+function InvitarAviso({ T, state, setState, showToast }) {
+  const [estado, setEstado] = useState("cargando");
+  const [ocupado, setOcupado] = useState(false);
+  const [listo, setListo] = useState(false);
+  const hoy = hoyKey();
+  const vistas = state.avisoInvitado || [];
+  const ultima = vistas[vistas.length - 1];
+  const toca = state.tourVisto && (state.read || []).length >= 1 && state.lastReadDate === hoy
+    && (vistas.includes(hoy) || (vistas.length < INVITACION_AVISO_MAX && (!ultima || diasEntre(ultima, hoy) >= INVITACION_AVISO_ESPERA)));
+  useEffect(() => {
+    if (!toca) return;
+    estadoAviso().then(setEstado).catch(() => setEstado("no-soporta"));
+  }, [toca]);
+  useEffect(() => {
+    if (toca && estado === "inactivo" && !vistas.includes(hoy))
+      setState(s => ({ ...s, avisoInvitado:[...(s.avisoInvitado || []), hoy].slice(-INVITACION_AVISO_MAX) }));
+  }, [toca, estado]);
+  if (listo) return (
+    <TarjetaPrueba T={T} titulo="¡Listo! Mañana te avisamos" icono="🔔">
+      <p style={{ fontSize:12, color:T.sub, lineHeight:1.55, margin:0 }}>El artículo llega a mediodía. Puedes cambiarlo cuando quieras en Perfil.</p>
+    </TarjetaPrueba>
+  );
+  if (!toca || estado !== "inactivo" || state.avisoCerrado === hoy) return null;
+  async function activar() {
+    setOcupado(true);
+    try {
+      const res = await suscribirAviso();
+      if (res === "activo") { setListo(true); showToast("Aviso diario activado"); }
+      else { setEstado(res); if (res === "bloqueado") showToast("Puedes activarlo después en Perfil"); }
+    } catch { showToast("No se pudo activar. Inténtalo en Perfil"); }
+    finally { setOcupado(false); }
+  }
+  return (
+    <TarjetaPrueba T={T} titulo="¿Te avisamos mañana?" icono="🔔">
+      <p style={{ fontSize:12.5, color:T.text, lineHeight:1.55, margin:"0 0 10px" }}>
+        Solo 2 avisos al día: el artículo a mediodía y, a las 20:00, un recordatorio si tu racha 🔥 está en peligro.
+      </p>
+      <div style={{ display:"flex", flexWrap:"wrap", gap:8 }}>
+        <PressBtn onClick={activar} disabled={ocupado}
+          style={{ background:T.accent, color:"#fff", border:"none", borderRadius:12, padding:"9px 14px",
+            fontFamily:FONT, fontSize:12.5, fontWeight:700, cursor:"pointer" }}>
+          {ocupado ? "Un momento…" : "Activar aviso"}
+        </PressBtn>
+        <PressBtn onClick={() => setState(s => ({ ...s, avisoCerrado:hoy }))} disabled={ocupado}
+          style={{ background:T.card, color:T.text, border:`1px solid ${T.border}`, borderRadius:12, padding:"9px 14px",
+            fontFamily:FONT, fontSize:12.5, fontWeight:600, cursor:"pointer" }}>
+          Ahora no
+        </PressBtn>
+      </div>
+    </TarjetaPrueba>
+  );
+}
+
 function AvisoDiario({ T, showToast }) {
   // "cargando" | "no-soporta" | "bloqueado" | "activo" | "inactivo"
   const [estado, setEstado] = useState("cargando");
@@ -2349,14 +2461,7 @@ function AvisoDiario({ T, showToast }) {
   const [error, setError]     = useState("");
 
   useEffect(() => {
-    (async () => {
-      const soporta = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
-      const reg = soporta ? await registroSW() : null;
-      if (!reg) return setEstado("no-soporta");
-      if (Notification.permission === "denied") return setEstado("bloqueado");
-      const sub = await reg.pushManager.getSubscription();
-      setEstado(sub ? "activo" : "inactivo");
-    })().catch(() => setEstado("no-soporta"));
+    estadoAviso().then(setEstado).catch(() => setEstado("no-soporta"));
   }, []);
 
   // Cada paso tiene su propio mensaje de error, para saber qué revisar.
@@ -3199,6 +3304,9 @@ export default function App() {
     if (!ready || state.lastReadDate !== hoyKey() || !(state.streakCount >= 1)) return;
     informarLectura(state.lastReadDate, state.streakCount);
   }, [ready, state.lastReadDate, state.streakCount]);
+
+  // v1.0.1 · Al abrir la app: revisión silenciosa de la suscripción al aviso.
+  useEffect(() => { if (ready) sincronizarAviso(); }, [ready]);
 
   // Al volver a la app (por ejemplo, al día siguiente), se recalcula la racha.
   useEffect(() => {
