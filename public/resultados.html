@@ -92,6 +92,12 @@
     <p class="aviso-sim">Estás viendo datos de prueba, no los de los probadores.</p>
 
     <section class="tarjeta">
+      <h2>Avisos</h2>
+      <p class="cifra" id="cifra-avisos"></p>
+      <ul class="lista" id="lista-avisos"></ul>
+    </section>
+
+    <section class="tarjeta">
       <h2>Comentarios diarios</h2>
       <p class="cifra" id="cifra-com"></p>
       <ul class="lista" id="lista-com"></ul>
@@ -195,6 +201,18 @@
   }
 
   function pintar(j) {
+    // Avisos (v1.0.1): teléfonos con el aviso activo y último envío de cada aviso.
+    const av = j.avisos || {};
+    $("cifra-avisos").textContent = av.activos === 1 ? "1 teléfono con el aviso activo." : `${av.activos || 0} teléfonos con el aviso activo.`;
+    const la = $("lista-avisos"); la.replaceChildren();
+    [["diario", "Aviso del artículo (12:00)"], ["racha", "Recordatorio de racha (20:00)"]].forEach(([k, nombre]) => {
+      const u = av[k];
+      const txt = !u ? "Sin registros todavía."
+        : `${fechaBonita(u.hoy)} · enviados ${u.enviados || 0}` + (k === "racha" ? ` · omitidos ${u.omitidos || 0}` : "")
+          + ` · eliminados ${u.eliminados || 0} · fallidos ${u.fallidos || 0}`;
+      la.append(el("li", {}, el("p", { className:"meta", textContent:nombre }), el("p", { className:"texto", textContent:txt })));
+    });
+
     // Comentarios diarios
     const com = j.comentarios || [];
     $("cifra-com").textContent = com.length === 1 ? "1 comentario recibido." : `${com.length} comentarios recibidos.`;
