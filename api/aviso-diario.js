@@ -6,7 +6,7 @@
 // Prueba manual: /api/aviso-diario?prueba=1&clave=<CRON_SECRET>
 // envía un aviso de prueba aunque hoy no haya artículo.
 const webpush = require("web-push");
-const { baseDeDatos, hoyEnChile, CLAVE_SUSCRIPCIONES, CLAVE_ULTIMO_AVISO } = require("./_comun");
+const { baseDeDatos, hoyEnChile, CLAVE_SUSCRIPCIONES, CLAVE_ULTIMO_AVISO, recorrerSuscripciones } = require("./_comun");
 const { articulosDelMes } = require("./_contenido");
 
 // Igual que CATEGORIAS en App.jsx: índice 0 = domingo.
@@ -48,10 +48,8 @@ module.exports = async (req, res) => {
     }
 
     const db = baseDeDatos();
-    const todas = (await db.hgetall(CLAVE_SUSCRIPCIONES)) || {};
     let enviados = 0, eliminados = 0, fallidos = 0;
-    await Promise.all(Object.entries(todas).map(async ([endpoint, valor]) => {
-      const s = typeof valor === "string" ? JSON.parse(valor) : valor;
+    await recorrerSuscripciones(db, async (endpoint, s) => {
       try {
         await webpush.sendNotification({ endpoint: s.endpoint, keys: s.keys }, JSON.stringify(aviso), { TTL: 8 * 3600 });
         enviados++;
@@ -61,7 +59,7 @@ module.exports = async (req, res) => {
           await db.hdel(CLAVE_SUSCRIPCIONES, endpoint); eliminados++;
         } else fallidos++;
       }
-    }));
+    });
     if (!prueba) await db.hset(CLAVE_ULTIMO_AVISO, { diario: JSON.stringify({ ...{ hoy, enviados, eliminados, fallidos }, hora: new Date().toISOString() }) }).catch(() => {});
     console.log("aviso-diario:", JSON.stringify({ hoy, prueba, enviados, eliminados, fallidos }));
     return res.status(200).json({ hoy, prueba, enviados, eliminados, fallidos });

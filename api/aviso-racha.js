@@ -7,7 +7,7 @@
 // Prueba manual: /api/aviso-racha?prueba=1&clave=<CRON_SECRET>
 // envía el recordatorio de ejemplo a todos los suscritos.
 const webpush = require("web-push");
-const { baseDeDatos, hoyEnChile, CLAVE_SUSCRIPCIONES, CLAVE_ULTIMO_AVISO } = require("./_comun");
+const { baseDeDatos, hoyEnChile, CLAVE_SUSCRIPCIONES, CLAVE_ULTIMO_AVISO, recorrerSuscripciones } = require("./_comun");
 const { articulosDelMes } = require("./_contenido");
 
 function autorizado(req) {
@@ -45,10 +45,8 @@ module.exports = async (req, res) => {
     }
 
     const db = baseDeDatos();
-    const todas = (await db.hgetall(CLAVE_SUSCRIPCIONES)) || {};
     let enviados = 0, omitidos = 0, eliminados = 0, fallidos = 0;
-    await Promise.all(Object.entries(todas).map(async ([endpoint, valor]) => {
-      const s = typeof valor === "string" ? JSON.parse(valor) : valor;
+    await recorrerSuscripciones(db, async (endpoint, s) => {
       const l = s.lectura;
       const enPeligro = l && l.fecha === ayer && l.racha >= 1;
       if (!prueba && !enPeligro) { omitidos++; return; }
@@ -61,7 +59,7 @@ module.exports = async (req, res) => {
           await db.hdel(CLAVE_SUSCRIPCIONES, endpoint); eliminados++;
         } else fallidos++;
       }
-    }));
+    });
     if (!prueba) await db.hset(CLAVE_ULTIMO_AVISO, { racha: JSON.stringify({ ...{ hoy, enviados, omitidos, eliminados, fallidos }, hora: new Date().toISOString() }) }).catch(() => {});
     console.log("aviso-racha:", JSON.stringify({ hoy, ayer, prueba, enviados, omitidos, eliminados, fallidos }));
     return res.status(200).json({ hoy, ayer, prueba, enviados, omitidos, eliminados, fallidos });

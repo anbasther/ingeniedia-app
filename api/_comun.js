@@ -16,6 +16,29 @@ function baseDeDatos() {
   return new Redis({ url, token });
 }
 
+// v1.0.2 · Recorre todas las suscripciones de a poco (HSCAN de 500 en 500) y las
+// procesa en lotes de 50 envíos a la vez. Antes se leían todas de una vez
+// (HGETALL), lo que con miles de teléfonos supera el tamaño máximo de respuesta
+// de Upstash, y se enviaban todas al mismo tiempo.
+async function recorrerSuscripciones(db, fn, { lote = 50 } = {}) {
+  const vistos = new Set();
+  let cursor = "0";
+  do {
+    const [sig, campos] = await db.hscan(CLAVE_SUSCRIPCIONES, cursor, { count: 500 });
+    const pares = [];
+    for (let i = 0; i + 1 < campos.length; i += 2) {
+      const endpoint = String(campos[i]);
+      if (vistos.has(endpoint)) continue;        // HSCAN puede repetir un campo
+      vistos.add(endpoint);
+      const v = campos[i + 1];
+      try { pares.push([endpoint, typeof v === "string" ? JSON.parse(v) : v]); } catch {}
+    }
+    for (let i = 0; i < pares.length; i += lote)
+      await Promise.all(pares.slice(i, i + lote).map(([e, s]) => fn(e, s)));
+    cursor = String(sig);
+  } while (cursor !== "0");
+}
+
 // Fecha de hoy en Chile, AAAA-MM-DD, sin importar la zona del servidor.
 function hoyEnChile(fecha = new Date()) {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Santiago" }).format(fecha);
@@ -30,7 +53,7 @@ const CLAVES_OPINION = {
   sondeo:      { real: "ingeniedia:sondeo",      simulada: "ingeniedia:sondeo-simulado" },
   piloto:      { real: "ingeniedia:encuesta-piloto", simulada: "ingeniedia:encuesta-piloto-simulada" }, // v0.7.1
 };
-const MAX_REGISTROS = 5000; // tope de seguridad por lista
+const MAX_REGISTROS = 50000; // tope de seguridad por lista (v1.0.2: subido desde 5000 para el lanzamiento público)
 
 // Conteos anónimos por artículo (v0.6.3): un hash con campos "AAAA-MM-DD:tipo".
 // Solo números, sin ningún dato del teléfono ni de la persona.
@@ -52,5 +75,5 @@ async function agregar(db, clave, registro) {
   return true;
 }
 
-module.exports = { baseDeDatos, hoyEnChile, CLAVE_SUSCRIPCIONES, MAX_SUSCRIPCIONES, CLAVE_ULTIMO_AVISO,
+module.exports = { baseDeDatos, hoyEnChile, CLAVE_SUSCRIPCIONES, MAX_SUSCRIPCIONES, CLAVE_ULTIMO_AVISO, recorrerSuscripciones,
                    CLAVES_OPINION, CLAVES_INTERACCIONES, TIPOS_INTERACCION, FECHA_VALIDA, cuerpo, agregar };

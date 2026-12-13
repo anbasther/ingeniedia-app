@@ -39,7 +39,8 @@ module.exports = async (req, res) => {
     }
 
     const [com, enc, son, inter, pil, nSus, ult] = await Promise.all([
-      db.lrange(CLAVES_OPINION.comentarios[tipo], 0, -1),
+      // v1.0.2: solo los 2000 comentarios más recientes, para que la respuesta no crezca sin límite.
+      db.lrange(CLAVES_OPINION.comentarios[tipo], -2000, -1),
       db.lrange(CLAVES_OPINION.encuesta[tipo], 0, -1),
       db.lrange(CLAVES_OPINION.sondeo[tipo], 0, -1),
       db.hgetall(CLAVES_INTERACCIONES[tipo]),
