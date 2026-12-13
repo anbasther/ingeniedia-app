@@ -45,7 +45,7 @@ const hoyKey = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
 };
-const APP_VERSION = "1.0.1";
+const APP_VERSION = "1.0.2";
 const CORREO_CONTACTO = "anbasther@gmail.com";
 
 // Aviso que acompaña a cada artículo. El texto completo está en /terminos.
@@ -336,8 +336,17 @@ function rachaVigente(state) {
 //   2) permanecer en él al menos la mitad de su tiempo de lectura, en tiempo SEGUIDO.
 // Si la app pasa a segundo plano o se cambia de artículo, el tiempo vuelve a cero.
 const MIN_FINAL = 0.8;
-const llegoAlFinal = el => !!el &&
-  (el.scrollHeight <= el.clientHeight + 4 || (el.scrollTop + el.clientHeight) / el.scrollHeight >= MIN_FINAL);
+// v1.0.2 · Punto fijo: el artículo cuenta como leído hasta el final cuando el título
+// «Fuentes» (marcado con data-fin-articulo) aparece en pantalla. Antes era el 80 % del
+// largo de la página, que se corría según lo que hubiera debajo (quiz, tarjetas).
+// Si un artículo no tuviera Fuentes, se usa la regla anterior del 80 %.
+const llegoAlFinal = el => {
+  if (!el) return false;
+  if (el.scrollHeight <= el.clientHeight + 4) return true;
+  const marca = el.querySelector("[data-fin-articulo]");
+  if (marca) return marca.getBoundingClientRect().top <= el.getBoundingClientRect().bottom - 8;
+  return (el.scrollTop + el.clientHeight) / el.scrollHeight >= MIN_FINAL;
+};
 const umbralRachaMs = art => Math.max(1, Number(art?.readingMin) || 2) * 60000 / 2;
 
 // ═══════════════════════════════════════════════════
@@ -982,7 +991,7 @@ const TOUR = [
   { sel:"quiz", titulo:"Mini quiz 🧠",
     texto:"Al final del artículo de hoy hay una pregunta para poner a prueba lo que leíste. Tienes un intento y, al responder, ves la explicación." },
   { sel:"racha", titulo:"Tu racha 🔥",
-    texto:"Suma un día al leer el artículo de hoy hasta el final, quedándote al menos la mitad de su tiempo de lectura (1 minuto en uno de 2). Los días anteriores no suman. ¿Se te pasó un día? Tu protector 🛡️ salva la racha una vez por semana al leer al día siguiente." },
+    texto:"Suma un día al leer el artículo de hoy hasta llegar a «Fuentes», quedándote al menos la mitad de su tiempo de lectura (1 minuto en uno de 2). Los días anteriores no suman. ¿Se te pasó un día? Tu protector 🛡️ salva la racha una vez por semana al leer al día siguiente." },
   { sel:"fecha", titulo:"Días anteriores",
     texto:"Toca la fecha para abrir el calendario e ir a cualquier día anterior." },
   { sel:"nav-archive", titulo:"Archivo y buscador",
@@ -1250,7 +1259,7 @@ function ReadMode({ art, onClose, onFin, T }) {
         ))}
         <div style={{ marginTop:24, paddingTop:16, borderTop:`1px solid ${T.border}` }}>
           <p style={{ fontSize:11, fontWeight:700, color:T.muted, marginBottom:8,
-            textTransform:"uppercase", letterSpacing:1 }}>Fuentes</p>
+            textTransform:"uppercase", letterSpacing:1 }} data-fin-articulo>Fuentes</p>
           {art.sources.map(s => <p key={s} style={{ fontSize:12, color:T.muted, margin:"0 0 4px" }}>· {s}</p>)}
           <div style={{ marginTop:14 }}><AvisoReferencial T={T}/></div>
         </div>
@@ -1552,9 +1561,13 @@ function AvisoEtapa({ T, state, onAbrirEncuesta, onAbrirPiloto }) {
 // Las preguntas viven en /contenido/quiz-AAAA-MM.json (los artículos no se tocan).
 // Solo se envía un conteo anónimo de respuestas correctas e incorrectas por artículo.
 const quizCache = {};
+// v1.0.2: si la descarga falla (sin conexión), no se guarda el resultado vacío,
+// para volver a intentarlo la próxima vez (antes el quiz no aparecía hasta reabrir la app).
 function cargarQuiz(mes) {
   if (!quizCache[mes]) quizCache[mes] = fetch(`/contenido/quiz-${mes}.json`, { cache:"no-cache" })
-    .then(r => r.ok ? r.json() : {}).then(j => j?.preguntas ?? {}).catch(() => ({}));
+    .then(r => { if (r.status === 404) return {}; if (!r.ok) throw new Error(r.status); return r.json(); })
+    .then(j => j?.preguntas ?? {})
+    .catch(() => { delete quizCache[mes]; return {}; });
   return quizCache[mes];
 }
 function preguntaValida(q) {
@@ -2039,7 +2052,7 @@ function TodayView({ state, setState, T, showToast, scrollRef, articulos, estado
           {art.keyConcepts && <SectionBlock icon={<Ic.Star/>}   title="Conceptos clave"   T={T}>{art.keyConcepts}</SectionBlock>}
           <MiniQuiz T={T} fecha={key} state={state} setState={setState}/>
           <div style={{ background:T.pill, border:`1px solid ${T.border}`, borderRadius:14, padding:"11px 13px", marginBottom:12 }}>
-            <p style={{ fontSize:12, fontWeight:700, color:T.text, marginBottom:8 }}>Fuentes</p>
+            <p style={{ fontSize:12, fontWeight:700, color:T.text, marginBottom:8 }} data-fin-articulo>Fuentes</p>
             {art.sources.map(src => (
               <div key={src} style={{ display:"flex", gap:8, marginBottom:5, alignItems:"flex-start" }}>
                 <span style={{ width:5, height:5, borderRadius:3, background:T.accent, marginTop:5, flexShrink:0 }}/>
@@ -2067,10 +2080,53 @@ function TodayView({ state, setState, T, showToast, scrollRef, articulos, estado
 // · Selector arriba: «Todos» (por defecto, del más reciente al más antiguo) o «Guardados».
 // · El buscador busca en todos los artículos publicados e indica cuántos hay.
 // Se puede filtrar por área. Nunca muestra días futuros. En Guardados, el mapa de lo guardado.
+// v1.0.2 · Archivo: cuántos artículos se muestran por página.
+const ARCHIVO_POR_PAGINA = 10;
+
+// Mapa de temas guardados (gráfico de estrella): nombres completos, sin cortes en los bordes.
+function MapaGuardados({ T, byCat, maxV }) {
+  const W = 360, H = 240, CX = 180, CY = 122, RMAX = 76, RLBL = 90;
+  const ang = i => -Math.PI/2 + (i*2*Math.PI)/byCat.length;
+  const radio = n => n === 0 ? 0 : 12 + (n/maxV)*(RMAX-12);
+  const anillo = f => byCat.map((_, i) => `${CX+Math.cos(ang(i))*RMAX*f},${CY+Math.sin(ang(i))*RMAX*f}`).join(" ");
+  const radarPoly = byCat.map((c, i) => `${CX+Math.cos(ang(i))*radio(c.n)},${CY+Math.sin(ang(i))*radio(c.n)}`).join(" ");
+  return (
+    <Card T={T}>
+      <p style={{ fontSize:13, fontWeight:700, color:T.text, margin:"0 0 3px" }}>Mapa de temas guardados</p>
+      <p style={{ fontSize:11, color:T.muted, margin:"0 0 8px" }}>Cuántos artículos guardaste de cada área.</p>
+      <svg viewBox={`0 0 ${W} ${H}`} style={{ width:"100%", maxWidth:W, display:"block", margin:"0 auto" }}
+        role="img" aria-label="Artículos guardados por área">
+        {[1/3, 2/3, 1].map(f => <polygon key={f} points={anillo(f)} fill="none" stroke={T.border} strokeWidth="1"/>)}
+        {byCat.map((c, i) => (
+          <line key={c.key} x1={CX} y1={CY} x2={CX+Math.cos(ang(i))*RMAX} y2={CY+Math.sin(ang(i))*RMAX}
+            stroke={T.border} strokeWidth="1"/>
+        ))}
+        <polygon points={radarPoly} fill={`${T.accent}26`} stroke={T.accent} strokeWidth="2" strokeLinejoin="round"/>
+        {byCat.map((c, i) => {
+          const a = ang(i), cos = Math.cos(a), sin = Math.sin(a);
+          const lx = CX + cos*RLBL, ly = CY + sin*RLBL;
+          const anchor = cos > 0.3 ? "start" : cos < -0.3 ? "end" : "middle";
+          const y1 = sin < -0.9 ? ly - 14 : sin > 0.5 ? ly + 8 : ly - 2;
+          return (
+            <g key={c.key}>
+              {c.n > 0 && <circle cx={CX+cos*radio(c.n)} cy={CY+sin*radio(c.n)} r="4" fill={T.accent}/>}
+              <text x={lx} y={y1} textAnchor={anchor} fontSize="11.5" fontWeight="600" fill={T.text} fontFamily={FONT}>{c.key}</text>
+              <text x={lx} y={y1+13} textAnchor={anchor} fontSize="10.5" fill={T.muted} fontFamily={FONT}>{c.n}</text>
+            </g>
+          );
+        })}
+      </svg>
+    </Card>
+  );
+}
+
 function ArchiveView({ state, setState, T, articulos }) {
   const [query,  setQuery]  = useState("");
   const [filtro, setFiltro] = useState("todas");   // "todas" | un área
-  const [vista,  setVista]  = useState("todos");   // "todos" | "guardados"
+  // v1.0.2: abre en «Guardados» si hay alguno; si no, en «Todos» (para no mostrar una pantalla vacía).
+  const [vista,  setVista]  = useState(() => (state.saved || []).length > 0 ? "guardados" : "todos");
+  const [lectura, setLectura] = useState("todos"); // v1.0.2: "todos" | "noleidos" | "leidos"
+  const [mostrar, setMostrar] = useState(ARCHIVO_POR_PAGINA); // v1.0.2: se muestran de a 10
   const hoy = hoyKey();
   const verTodos = vista === "todos";
 
@@ -2094,11 +2150,19 @@ function ArchiveView({ state, setState, T, articulos }) {
   const palabras = normalizar(query).split(/\s+/).filter(Boolean);
   const buscando = palabras.length > 0;
   const base  = buscando || verTodos ? todos : guardados;
+  const leidos = state.read || [];
   const lista = base
     .filter(x => filtro === "todas" || x.art.shortCategory === filtro)
+    .filter(x => lectura === "todos" || (lectura === "leidos") === leidos.includes(x.k))
     .filter(x => palabras.every(p => x.texto.includes(p)));
+  const visibles = lista.slice(0, mostrar);
+  const quedan = lista.length - visibles.length;
+  // Al cambiar lo que se muestra, se vuelve a los primeros 10.
+  useEffect(() => { setMostrar(ARCHIVO_POR_PAGINA); }, [vista, filtro, lectura, query]);
 
   const abrir = k => setState(s => ({ ...s, selectedKey:k, tab:"today" }));
+
+  const mapa = !buscando && !verTodos && guardados.length > 0 && filtro === "todas";
 
   const chip = (id, texto) => {
     const on = filtro === id;
@@ -2112,12 +2176,6 @@ function ArchiveView({ state, setState, T, articulos }) {
     );
   };
 
-  // Mapa de temas guardados: nombres completos, sin cortes en los bordes.
-  const W = 360, H = 240, CX = 180, CY = 122, RMAX = 76, RLBL = 90;
-  const ang = i => -Math.PI/2 + (i*2*Math.PI)/byCat.length;
-  const radio = n => n === 0 ? 0 : 12 + (n/maxV)*(RMAX-12);
-  const anillo = f => byCat.map((_, i) => `${CX+Math.cos(ang(i))*RMAX*f},${CY+Math.sin(ang(i))*RMAX*f}`).join(" ");
-  const radarPoly = byCat.map((c, i) => `${CX+Math.cos(ang(i))*radio(c.n)},${CY+Math.sin(ang(i))*radio(c.n)}`).join(" ");
 
   return (
     <div style={{ display:"flex", flexDirection:"column", gap:12 }}>
@@ -2144,7 +2202,7 @@ function ArchiveView({ state, setState, T, articulos }) {
       {!buscando && (
         <div role="tablist" aria-label="Qué artículos mostrar"
           style={{ display:"flex", gap:4, padding:4, borderRadius:14, background:T.pill, border:`1px solid ${T.border}` }}>
-          {[["todos", `Todos (${todos.length})`], ["guardados", `Guardados (${guardados.length})`]].map(([id, texto]) => {
+          {[["guardados", `Guardados (${guardados.length})`], ["todos", `Todos (${todos.length})`]].map(([id, texto]) => {
             const on = vista === id;
             return (
               <button key={id} role="tab" aria-selected={on} onClick={() => setVista(id)}
@@ -2163,26 +2221,46 @@ function ArchiveView({ state, setState, T, articulos }) {
         {CATEGORIES.map(c => chip(c.key, c.key))}
       </div>
 
+      {/* v1.0.2 · Todos · No leídos · Leídos */}
+      <div role="group" aria-label="Filtrar por lectura" style={{ display:"flex", gap:6 }}>
+        {[["todos","Todos"],["noleidos","No leídos"],["leidos","Leídos"]].map(([id, texto]) => {
+          const on = lectura === id;
+          return (
+            <button key={id} onClick={() => setLectura(id)} aria-pressed={on}
+              style={{ flex:1, borderRadius:20, padding:"6px 8px", fontSize:11.5, fontWeight:600, cursor:"pointer",
+                fontFamily:FONT, border:`1px solid ${on ? T.accent : T.border}`,
+                background: on ? T.accentBg : T.card, color: on ? T.accent : T.sub }}>
+              {texto}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Mapa de temas guardados (v1.0.2: primero, antes de la lista) */}
+      {mapa && <MapaGuardados T={T} byCat={byCat} maxV={maxV}/>}
+
       {/* Qué se está mostrando */}
       <p style={{ fontSize:11.5, color:T.muted, margin:"0 2px" }}>
         {buscando
           ? `${lista.length} resultado${lista.length !== 1 ? "s" : ""} en todos los artículos publicados`
-          : verTodos ? "Todos los artículos publicados, del más reciente al más antiguo"
-          : "Tus artículos guardados"}
+          : `${verTodos ? "Artículos publicados" : "Tus artículos guardados"}${
+              lectura === "noleidos" ? " sin leer" : lectura === "leidos" ? " ya leídos" : ""} · ${lista.length}, del más reciente al más antiguo`}
       </p>
 
       {/* Lista */}
       <div style={{ display:"flex", flexDirection:"column", gap:7 }}>
         {lista.length === 0 && (
           <p style={{ fontSize:12, color:T.muted, textAlign:"center", padding:"14px 8px", margin:0, lineHeight:1.6 }}>
-            {buscando ? `Sin resultados para «${query.trim()}».`
+            {lectura === "noleidos" && !buscando ? "¡Estás al día! No te quedan artículos sin leer aquí."
+              : lectura === "leidos" && !buscando ? "Todavía no has leído artículos de esta selección."
+              : buscando ? `Sin resultados para «${query.trim()}».`
               : !verTodos && filtro === "todas"
                 ? "Aún no has guardado artículos. Toca el marcador de un artículo para guardarlo aquí. Para ver todos los publicados, toca «Todos»."
               : verTodos ? "Todavía no hay artículos de esta área."
               : "No tienes artículos guardados de esta área."}
           </p>
         )}
-        {lista.map(({ k, art }) => {
+        {visibles.map(({ k, art }) => {
           const CI = CatIcon[art.shortCategory];
           const guardado = state.saved.includes(k);
           const leido = (state.read || []).includes(k);
@@ -2207,34 +2285,13 @@ function ArchiveView({ state, setState, T, articulos }) {
         })}
       </div>
 
-      {/* Mapa de temas guardados */}
-      {!buscando && !verTodos && guardados.length > 0 && filtro === "todas" && (
-        <Card T={T}>
-          <p style={{ fontSize:13, fontWeight:700, color:T.text, margin:"0 0 3px" }}>Mapa de temas guardados</p>
-          <p style={{ fontSize:11, color:T.muted, margin:"0 0 8px" }}>Cuántos artículos guardaste de cada área.</p>
-          <svg viewBox={`0 0 ${W} ${H}`} style={{ width:"100%", maxWidth:W, display:"block", margin:"0 auto" }}
-            role="img" aria-label="Artículos guardados por área">
-            {[1/3, 2/3, 1].map(f => <polygon key={f} points={anillo(f)} fill="none" stroke={T.border} strokeWidth="1"/>)}
-            {byCat.map((c, i) => (
-              <line key={c.key} x1={CX} y1={CY} x2={CX+Math.cos(ang(i))*RMAX} y2={CY+Math.sin(ang(i))*RMAX}
-                stroke={T.border} strokeWidth="1"/>
-            ))}
-            <polygon points={radarPoly} fill={`${T.accent}26`} stroke={T.accent} strokeWidth="2" strokeLinejoin="round"/>
-            {byCat.map((c, i) => {
-              const a = ang(i), cos = Math.cos(a), sin = Math.sin(a);
-              const lx = CX + cos*RLBL, ly = CY + sin*RLBL;
-              const anchor = cos > 0.3 ? "start" : cos < -0.3 ? "end" : "middle";
-              const y1 = sin < -0.9 ? ly - 14 : sin > 0.5 ? ly + 8 : ly - 2;
-              return (
-                <g key={c.key}>
-                  {c.n > 0 && <circle cx={CX+cos*radio(c.n)} cy={CY+sin*radio(c.n)} r="4" fill={T.accent}/>}
-                  <text x={lx} y={y1} textAnchor={anchor} fontSize="11.5" fontWeight="600" fill={T.text} fontFamily={FONT}>{c.key}</text>
-                  <text x={lx} y={y1+13} textAnchor={anchor} fontSize="10.5" fill={T.muted} fontFamily={FONT}>{c.n}</text>
-                </g>
-              );
-            })}
-          </svg>
-        </Card>
+      {/* v1.0.2 · Ver de a 10 */}
+      {quedan > 0 && (
+        <PressBtn onClick={() => setMostrar(m => m + ARCHIVO_POR_PAGINA)}
+          style={{ width:"100%", padding:"10px 0", borderRadius:14, background:T.card, border:`1px solid ${T.border}`,
+            color:T.accent, fontWeight:700, fontSize:12.5, cursor:"pointer", fontFamily:FONT }}>
+          Ver {Math.min(ARCHIVO_POR_PAGINA, quedan)} más · quedan {quedan}
+        </PressBtn>
       )}
     </div>
   );
@@ -2538,7 +2595,7 @@ function ProfileView({ state, setState, T, showToast, articulos }) {
     const counts = {};
     state.saved.forEach(k => { const a = articulos[k]; if(a) counts[a.shortCategory]=(counts[a.shortCategory]||0)+1; });
     return Object.entries(counts).sort(([,a],[,b]) => b-a)[0]?.[0] ?? null;
-  }, [state.saved]);
+  }, [state.saved, articulos]);
 
   const stats = [
     { label:"Racha",    value: state.streakCount || 0, unit:"días", icon:"🔥" },
@@ -2546,8 +2603,15 @@ function ProfileView({ state, setState, T, showToast, articulos }) {
     { label:"Guardados",value: state.saved.length,      unit:"",    icon:"🔖" },
   ];
 
+  // v1.0.2 · Restablecer con confirmación: muestra lo que se perdería y exige escribir BORRAR.
+  const [confirmando, setConfirmando] = useState(false);
+  const [palabra, setPalabra] = useState("");
+  const listo = palabra.trim().toUpperCase() === "BORRAR";
+  function cancelarReset() { setConfirmando(false); setPalabra(""); }
   function handleReset() {
+    if (!listo) return;
     setState(s => ({ ...s, liked:[], disliked:[], saved:[], read:[], streakCount:0, lastReadDate:"", protectorUsado:"" }));
+    cancelarReset();
     showToast("Progreso restablecido");
   }
 
@@ -2677,12 +2741,42 @@ function ProfileView({ state, setState, T, showToast, articulos }) {
           <p style={{ fontSize:12, color:T.sub, margin:"0 0 10px" }}>
             Borra likes, guardados, leídos y racha. No se puede deshacer.
           </p>
-          <PressBtn onClick={handleReset}
-            style={{ width:"100%", padding:"9px 0", borderRadius:10, background:"transparent",
-              border:`1px solid ${T.danger}`, color:T.danger, fontWeight:600, fontSize:12,
-              display:"flex", alignItems:"center", justifyContent:"center", gap:6, cursor:"pointer" }}>
-            <Ic.Reset s={14}/> Restablecer progreso
-          </PressBtn>
+          {!confirmando ? (
+            <PressBtn onClick={() => setConfirmando(true)}
+              style={{ width:"100%", padding:"9px 0", borderRadius:10, background:"transparent",
+                border:`1px solid ${T.danger}`, color:T.danger, fontWeight:600, fontSize:12,
+                display:"flex", alignItems:"center", justifyContent:"center", gap:6, cursor:"pointer" }}>
+              <Ic.Reset s={14}/> Restablecer progreso
+            </PressBtn>
+          ) : (
+            <div style={{ border:`1px solid ${T.danger}`, borderRadius:12, padding:"11px 12px" }}>
+              <p style={{ fontSize:12.5, fontWeight:700, color:T.danger, margin:"0 0 6px" }}>¿Seguro? Perderás:</p>
+              <ul style={{ fontSize:12, color:T.text, margin:"0 0 10px", paddingLeft:18, lineHeight:1.6 }}>
+                <li>Tu racha de {state.streakCount || 0} día{(state.streakCount || 0) === 1 ? "" : "s"} 🔥</li>
+                <li>{(state.read || []).length} artículo{(state.read || []).length === 1 ? "" : "s"} leído{(state.read || []).length === 1 ? "" : "s"}</li>
+                <li>{state.saved.length} guardado{state.saved.length === 1 ? "" : "s"} y tus 👍 / 👎</li>
+              </ul>
+              <label style={{ display:"block", fontSize:11.5, color:T.sub, marginBottom:6 }}>
+                Para confirmar, escribe <b>BORRAR</b>:
+              </label>
+              <input value={palabra} onChange={e => setPalabra(e.target.value)} autoComplete="off" autoCapitalize="characters"
+                aria-label="Escribe BORRAR para confirmar"
+                style={{ width:"100%", boxSizing:"border-box", background:T.card, border:`1px solid ${T.border}`, borderRadius:10,
+                  padding:"9px 11px", color:T.text, fontSize:13, fontFamily:FONT, outline:"none", marginBottom:10 }}/>
+              <div style={{ display:"flex", gap:8 }}>
+                <PressBtn onClick={cancelarReset}
+                  style={{ flex:1, padding:"9px 0", borderRadius:10, background:T.card, border:`1px solid ${T.border}`,
+                    color:T.text, fontWeight:600, fontSize:12, cursor:"pointer", fontFamily:FONT }}>
+                  Cancelar
+                </PressBtn>
+                <PressBtn onClick={handleReset} disabled={!listo}
+                  style={{ flex:1, padding:"9px 0", borderRadius:10, border:"none", fontWeight:700, fontSize:12, fontFamily:FONT,
+                    background: listo ? T.danger : T.pill, color: listo ? "#fff" : T.muted, cursor: listo ? "pointer" : "not-allowed" }}>
+                  Borrar todo
+                </PressBtn>
+              </div>
+            </div>
+          )}
         </div>
       </Card>
 
@@ -3309,13 +3403,73 @@ export default function App() {
   useEffect(() => { if (ready) sincronizarAviso(); }, [ready]);
 
   // Al volver a la app (por ejemplo, al día siguiente), se recalcula la racha.
+  // v1.0.2 · CORRECCIÓN: Android suele dejar la app viva en memoria, y al tocar el
+  // aviso de las 12:00 (o el ícono) se retomaba la misma página del día anterior:
+  // «Hoy» seguía mostrando el artículo de ayer y leerlo no sumaba a la racha
+  // (luego se gastaba el protector al leer al día siguiente). Ahora, si cambió el
+  // día, se pasa al artículo de hoy. Se revisa al volver a la app, al recibir el
+  // foco, al tocar el aviso y cada 30 s con la app abierta (por si pasa medianoche).
+  const diaRef = useRef(hoyKey());
+
+  // v1.0.2 · Versión nueva: como Android deja la app viva en memoria, una versión
+  // nueva podía tardar días en llegar. Al volver a la app se revisa si hay versión
+  // nueva (máximo una vez por hora); cuando la nueva queda lista, la app se recarga
+  // sola en el siguiente momento seguro (en segundo plano o al volver a abrirla),
+  // nunca mientras se está leyendo.
   useEffect(() => {
-    const alVolver = () => {
-      if (document.visibilityState !== "visible") return;
-      setStateRaw(s => { const v = rachaVigente(s); if (v !== s) storePersist(v); return v; });
+    if (FECHA_SIMULADA || !("serviceWorker" in navigator)) return;
+    const habiaControl = !!navigator.serviceWorker.controller;
+    let pendiente = false, ultimaRevision = 0;
+    const recargar = () => { try { sessionStorage.setItem("ingeniedia-recargada", String(Date.now())); } catch {} window.location.reload(); };
+    const alCambiar = () => {
+      if (!habiaControl) return;                         // primera instalación: no hace falta recargar
+      pendiente = true;
+      if (document.visibilityState === "hidden") recargar();
     };
+    const alVolver = () => {
+      if (document.visibilityState === "hidden") { if (pendiente) recargar(); return; }
+      if (pendiente) return recargar();
+      if (Date.now() - ultimaRevision < 3600000) return;
+      ultimaRevision = Date.now();
+      navigator.serviceWorker.getRegistration().then(reg => reg && reg.update()).catch(() => {});
+    };
+    navigator.serviceWorker.addEventListener("controllerchange", alCambiar);
     document.addEventListener("visibilitychange", alVolver);
-    return () => document.removeEventListener("visibilitychange", alVolver);
+    return () => {
+      navigator.serviceWorker.removeEventListener("controllerchange", alCambiar);
+      document.removeEventListener("visibilitychange", alVolver);
+    };
+  }, []);
+
+  useEffect(() => {
+    const revisarDia = (forzarHoy = false) => {
+      if (document.visibilityState !== "visible") return;
+      const hoy = hoyKey(), anterior = diaRef.current;
+      const cambio = hoy !== anterior;
+      diaRef.current = hoy;
+      setStateRaw(s => {
+        let v = rachaVigente(s);
+        if ((cambio && (v.selectedKey === anterior || v.tab === "today")) || (forzarHoy && v.selectedKey !== hoy))
+          v = { ...v, selectedKey:hoy, ...(forzarHoy ? { tab:"today" } : {}) };
+        if (v !== s) storePersist(v);
+        return v;
+      });
+      if (cambio && scrollRef.current) scrollRef.current.scrollTop = 0;
+    };
+    const alVolver = () => revisarDia();
+    const alMensaje = e => { if (e.data && e.data.tipo === "abrir-hoy") revisarDia(true); };
+    document.addEventListener("visibilitychange", alVolver);
+    window.addEventListener("focus", alVolver);
+    window.addEventListener("pageshow", alVolver);
+    navigator.serviceWorker?.addEventListener("message", alMensaje);
+    const reloj = setInterval(alVolver, 30000);
+    return () => {
+      document.removeEventListener("visibilitychange", alVolver);
+      window.removeEventListener("focus", alVolver);
+      window.removeEventListener("pageshow", alVolver);
+      navigator.serviceWorker?.removeEventListener("message", alMensaje);
+      clearInterval(reloj);
+    };
   }, []);
 
   // Pantalla de carga: hasta que llega el mes de hoy (máximo 5 s si no hay conexión).
