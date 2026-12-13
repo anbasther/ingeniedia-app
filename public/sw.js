@@ -3,7 +3,7 @@
 // abren desde lo guardado en el teléfono, sin esperar a internet, y se
 // actualizan por detrás para la próxima vez. Los artículos (/contenido) y los
 // datos (/api) siempre van primero a la red. Al cambiar la app, subir VERSION.
-const VERSION = "v17";
+const VERSION = "v18";
 const CACHE = `ingeniedia-${VERSION}`;
 const BASE = ["/", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/badge-96.png",
               "/fonts/ibm-plex-sans-500.woff2", "/fonts/ibm-plex-sans-700.woff2"];
@@ -95,6 +95,9 @@ self.addEventListener("notificationclick", e => {
   const url = (e.notification.data && e.notification.data.url) || "/";
   e.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(ws => {
     const w = ws.find(c => new URL(c.url).origin === location.origin);
-    return w ? w.focus() : self.clients.openWindow(url);
+    // v1.0.2: si la app ya estaba abierta, además de traerla al frente se le pide
+    // que muestre el artículo de hoy (antes quedaba en el día anterior).
+    if (w) { w.postMessage({ tipo: "abrir-hoy" }); return w.focus(); }
+    return self.clients.openWindow(url);
   }));
 });
